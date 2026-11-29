@@ -25,6 +25,7 @@ import {
   type ExtensionSaveBehavior,
 } from './preferences';
 import {
+  deliverSaveOnline,
   deliverSaveUpload,
   fetchSerpentCollections,
   fetchSerpentFolders,
@@ -40,6 +41,7 @@ import {
   type PageBridgeFetcher,
   type SaveExecutionOptions,
   type SaveIntent,
+  type SaveOnlineIntent,
   type UserNotification,
 } from './save-client';
 import type { MediaCandidate, MediaSelection } from './media-resolution/types';
@@ -64,11 +66,14 @@ interface SerpentContextMenuClickData {
   mediaType?: 'image' | 'video' | 'audio';
   pageUrl?: string;
   srcUrl?: string;
+  linkUrl?: string;
   frameId?: number;
-  tab?: { id?: number };
+  tab?: { id?: number; url?: string; title?: string };
 }
 
 const MENU_ROOT_ID = 'serpent-save';
+const MENU_SAVE_WEBPAGE_ID = 'serpent-save-webpage';
+const MENU_SAVE_ONLINE_VIDEO_ID = 'serpent-save-online-video';
 const MENU_ROOT_FOLDER_ID = 'serpent-save-root';
 const MENU_SEPARATOR_ID = 'serpent-save-sep';
 const MENU_NOTICE_ID = 'serpent-save-notice';
@@ -260,6 +265,18 @@ async function createStaticMenus(): Promise<void> {
     id: MENU_ROOT_ID,
     title: saveMenuTitle(connected),
     contexts: SAVE_MENU_CONTEXTS,
+    enabled: connected,
+  });
+  await createMenuItem({
+    id: MENU_SAVE_WEBPAGE_ID,
+    title: connected ? '收藏当前网页到 Serpent' : '收藏当前网页到 Serpent（未连接）',
+    contexts: ['page', 'link'],
+    enabled: connected,
+  });
+  await createMenuItem({
+    id: MENU_SAVE_ONLINE_VIDEO_ID,
+    title: connected ? '收藏为在线视频（不下载）' : '收藏为在线视频（不下载）（未连接）',
+    contexts: ['video', 'page'],
     enabled: connected,
   });
   await createMenuItem({
@@ -530,6 +547,14 @@ function refreshOpenContextMenu(): void {
 async function syncSaveMenuEnabled(connected: boolean): Promise<void> {
   await updateMenuItem(MENU_ROOT_ID, {
     title: saveMenuTitle(connected),
+    enabled: connected,
+  });
+  await updateMenuItem(MENU_SAVE_WEBPAGE_ID, {
+    title: connected ? '收藏当前网页到 Serpent' : '收藏当前网页到 Serpent（未连接）',
+    enabled: connected,
+  });
+  await updateMenuItem(MENU_SAVE_ONLINE_VIDEO_ID, {
+    title: connected ? '收藏为在线视频（不下载）' : '收藏为在线视频（不下载）（未连接）',
     enabled: connected,
   });
   for (const id of dynamicFolderMenuIds) {
@@ -1547,6 +1572,13 @@ function notifySaveFeedback(
   ).catch(() => {});
 }
 
+async function saveOnlineAndNotify(intent: SaveOnlineIntent): Promise<UserNotification> {
+  const outcome = await deliverSaveOnline(intent);
+  const notification = notificationForOutcome(outcome);
+  showNotification(notification);
+  return notification;
+}
+
 async function handleContextMenuClick(
   info: SerpentContextMenuClickData,
 ): Promise<void> {
@@ -1577,6 +1609,30 @@ async function handleContextMenuClick(
       title: '无法保存到 Serpent',
       message: '请先启动 Serpent 桌面应用并打开资源库。',
     }, info.frameId);
+    return;
+  }
+
+  if (info.menuItemId === MENU_SAVE_WEBPAGE_ID || info.menuItemId === MENU_SAVE_ONLINE_VIDEO_ID) {
+    const isVideoMenu = info.menuItemId === MENU_SAVE_ONLINE_VIDEO_ID;
+    const rawUrl = isVideoMenu
+      ? (info.srcUrl ?? info.pageUrl ?? info.tab?.url)
+      : (info.linkUrl ?? info.pageUrl ?? info.tab?.url);
+    if (!rawUrl || (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://'))) {
+      const notification = {
+        title: '无法保存到 Serpent',
+        message: '仅支持收藏 http:// 或 https:// 网页与在线视频链接。',
+      };
+      showNotification(notification);
+      notifySaveFeedback(info.tab, { state: 'done', ...notification }, info.frameId);
+      return;
+    }
+    notifySaveFeedback(info.tab, { state: 'saving' }, info.frameId);
+    const notification = await saveOnlineAndNotify({
+      url: rawUrl,
+      kind: isVideoMenu ? 'video' : 'webpage',
+      ...(info.linkUrl === undefined && info.tab?.title ? { title: info.tab.title } : {}),
+    });
+    notifySaveFeedback(info.tab, { state: 'done', ...notification }, info.frameId);
     return;
   }
 
@@ -1754,6 +1810,36 @@ browser.runtime.onMessage.addListener(async (
     return { notification };
   }
 
+  if (type === 'serpent-save-online-request') {
+    if (connectionState !== 'connected') {
+      const notification = {
+        title: '无法保存到 Serpent',
+        message: '请先启动 Serpent 桌面应用并打开资源库。',
+      };
+      showNotification(notification);
+      return { notification };
+    }
+    const url = Reflect.get(message, 'url');
+    const kind = Reflect.get(message, 'kind');
+    const title = Reflect.get(message, 'title');
+    const targetFolderId = Reflect.get(message, 'targetFolderId');
+    if (typeof url !== 'string' || (kind !== undefined && kind !== 'webpage' && kind !== 'video')) {
+      return {
+        notification: {
+          title: '无法保存到 Serpent',
+          message: '在线链接请求无效。',
+        },
+      };
+    }
+    const notification = await saveOnlineAndNotify({
+      url,
+      ...(kind ? { kind } : {}),
+      ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
+      ...(targetFolderId === null || typeof targetFolderId === 'string' ? { targetFolderId } : {}),
+    });
+    return { notification };
+  }
+
   if (type === 'serpent-save-batch') {
     return saveBatch(message, sender.tab?.id, sender.frameId);
   }
@@ -1845,7 +1931,9 @@ if (browser.contextMenus.onShown) {
       await Promise.all(updates);
       refreshOpenContextMenu();
     })();
-    if (onNativeMedia) void refreshConnectionState();
+    if (onNativeMedia || contexts.includes('page') || contexts.includes('link')) {
+      void refreshConnectionState();
+    }
   });
 }
 
@@ -1859,10 +1947,11 @@ browser.contextMenus.onClicked.addListener((info, tab) => {
     mediaType,
     pageUrl: info.pageUrl,
     srcUrl: info.srcUrl,
+    linkUrl: info.linkUrl,
     frameId: info.frameId,
     // contextMenus 的 tab 是回调第二参数（OnClickData 本身没有 tab）；
     // 之前手写类型把它放在 info 上导致保存反馈气泡收不到 tab。
-    tab: tab ? { id: tab.id } : undefined,
+    tab: tab ? { id: tab.id, url: tab.url, title: tab.title } : undefined,
   });
 });
 

@@ -2658,3 +2658,41 @@ test('source-invalid recovery dispatches one frozen preview fallback after confi
   assert.equal(values['serpent.segmentedMediaTransfers.v1'], undefined);
   assert.equal(firstDispatch[0].state, 'source-failed');
 });
+
+test('deliverSaveOnline posts /save-online for HTTP(S) URLs and rejects invalid URLs', async () => {
+  const invalid = await saveClient.deliverSaveOnline({ url: 'chrome://extensions', kind: 'webpage' });
+  assert.equal(invalid.kind, 'rejected');
+  assert.equal(invalid.status, 400);
+
+  const requests = [];
+  const fetchFn = async (url, init = {}) => {
+    requests.push({ url: String(url), method: init.method ?? 'GET', body: init.body });
+    if (String(url).endsWith('/health')) {
+      return new Response(JSON.stringify({ status: 'ok', activeLibrary: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (String(url).endsWith('/save-online')) {
+      return new Response(JSON.stringify({ status: 'accepted' }), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    throw new Error(`unexpected request: ${url}`);
+  };
+  const outcome = await saveClient.deliverSaveOnline({
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    kind: 'video',
+    title: 'Sample Video',
+  }, fetchFn);
+  assert.equal(outcome.kind, 'accepted');
+  const post = requests.find((entry) => entry.url.endsWith('/save-online'));
+  assert.ok(post);
+  assert.equal(post.method, 'POST');
+  assert.deepEqual(JSON.parse(post.body), {
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    kind: 'video',
+    title: 'Sample Video',
+  });
+});

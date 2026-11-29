@@ -29,6 +29,13 @@ export interface SaveIntent {
   targetCollectionId?: string;
 }
 
+export interface SaveOnlineIntent {
+  url: string;
+  kind?: 'webpage' | 'video';
+  title?: string;
+  targetFolderId?: string | null;
+}
+
 export interface ExtensionCollectionOption {
   readonly collectionId: string;
   readonly name: string;
@@ -855,6 +862,47 @@ export async function deliverSaveUpload(
     status: response.status,
     reason: rejectionReason(body) ?? `HTTP ${response.status}`,
     ...(rejectionFailureKind(body) ? { failureKind: rejectionFailureKind(body) } : {}),
+  };
+}
+
+export async function deliverSaveOnline(
+  intent: SaveOnlineIntent,
+  fetchFn: FetchFunction = fetch,
+): Promise<SaveOutcome> {
+  if (!isHttpUrl(intent.url)) {
+    return {
+      kind: 'rejected',
+      status: 400,
+      reason: '这个页面或链接不是有效的 HTTP(S) 地址。',
+    };
+  }
+  const response = await requestSerpent(
+    '/save-online',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(intent),
+    },
+    fetchFn,
+  );
+  if (!response) return { kind: 'unreachable' };
+  if (response.status === 202) {
+    const duplicate = await acceptedResponseIsDuplicate(response);
+    return {
+      kind: 'accepted',
+      ...(duplicate ? { duplicate: true } : {}),
+    };
+  }
+  let body = '';
+  try {
+    body = await response.text();
+  } catch {
+    // Status alone is still actionable.
+  }
+  return {
+    kind: 'rejected',
+    status: response.status,
+    reason: rejectionReason(body) ?? `HTTP ${response.status}`,
   };
 }
 
