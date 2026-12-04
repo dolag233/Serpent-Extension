@@ -1,11 +1,17 @@
 import { buildMediaSelection, selectionForBackgroundImage } from './media-resolution/resolve';
 import type { MediaSelection } from './media-resolution/types';
 
-export interface MediaTarget {
-  kind: 'image' | 'video';
-  mediaUrl: string;
-  selection: MediaSelection;
-}
+export type MediaTarget =
+  | {
+      kind: 'image' | 'video';
+      mediaUrl: string;
+      selection: MediaSelection;
+    }
+  | {
+      kind: 'audio';
+      mediaUrl: string;
+      selection?: undefined;
+    };
 
 const MEDIA_SEARCH_ANCESTOR_LEVELS = 8;
 const MEDIA_SEARCH_DESCENDANT_DEPTH = 6;
@@ -48,6 +54,25 @@ export function mediaUrlFromVideo(video: HTMLVideoElement): string | undefined {
   return video.currentSrc || undefined;
 }
 
+export function mediaUrlFromAudio(audio: HTMLAudioElement): string | undefined {
+  const current =
+    audio.currentSrc ||
+    audio.src ||
+    audio.getAttribute('data-src') ||
+    audio.getAttribute('data-audio-src') ||
+    audio.dataset?.src ||
+    audio.dataset?.audioSrc ||
+    '';
+  if (isHttpUrl(current)) return current;
+
+  for (const source of audio.querySelectorAll('source')) {
+    const sourceUrl = source.src || source.getAttribute('data-src') || '';
+    if (isHttpUrl(sourceUrl)) return sourceUrl;
+  }
+
+  return undefined;
+}
+
 export function mediaFromElement(element: Element): MediaTarget | null {
   if (element instanceof HTMLImageElement) {
     const mediaUrl = mediaUrlFromImage(element);
@@ -75,6 +100,12 @@ export function mediaFromElement(element: Element): MediaTarget | null {
       previewHeight: element.videoHeight || Math.round(rect.height),
     });
     return { kind: 'video', mediaUrl, selection };
+  }
+
+  if (element instanceof HTMLAudioElement) {
+    const mediaUrl = mediaUrlFromAudio(element);
+    if (!mediaUrl) return null;
+    return { kind: 'audio', mediaUrl };
   }
 
   if (element instanceof HTMLPictureElement) {
@@ -115,26 +146,27 @@ function elementContainsPoint(
   );
 }
 
-function imageDisplayArea(img: HTMLImageElement): number {
-  const rect = img.getBoundingClientRect();
+function elementDisplayArea(element: Element): number {
+  const rect = element.getBoundingClientRect();
   return Math.max(0, rect.width) * Math.max(0, rect.height);
 }
 
-function findLargestImageContainingPoint(
+function findLargestElementContainingPoint<T extends Element>(
   root: Element,
   clientX: number,
   clientY: number,
   maxDepth: number,
-): HTMLImageElement | null {
-  const best: { current: { img: HTMLImageElement; area: number } | null } = {
+  matches: (element: Element) => element is T,
+): T | null {
+  const best: { current: { element: T; area: number } | null } = {
     current: null,
   };
 
   const walk = (element: Element, depth: number) => {
-    if (element instanceof HTMLImageElement && elementContainsPoint(element, clientX, clientY)) {
-      const area = imageDisplayArea(element);
+    if (matches(element) && elementContainsPoint(element, clientX, clientY)) {
+      const area = elementDisplayArea(element);
       if (area > 0 && (!best.current || area > best.current.area)) {
-        best.current = { img: element, area };
+        best.current = { element, area };
       }
     }
 
@@ -145,36 +177,19 @@ function findLargestImageContainingPoint(
   };
 
   walk(root, 0);
-  return best.current?.img ?? null;
+  return best.current?.element ?? null;
 }
 
-function findVideoContainingPoint(
-  root: Element,
-  clientX: number,
-  clientY: number,
-  maxDepth: number,
-): HTMLVideoElement | null {
-  const best: { current: { video: HTMLVideoElement; area: number } | null } = {
-    current: null,
-  };
+function isImageElement(element: Element): element is HTMLImageElement {
+  return element instanceof HTMLImageElement;
+}
 
-  const walk = (element: Element, depth: number) => {
-    if (element instanceof HTMLVideoElement && elementContainsPoint(element, clientX, clientY)) {
-      const rect = element.getBoundingClientRect();
-      const area = Math.max(0, rect.width) * Math.max(0, rect.height);
-      if (area > 0 && (!best.current || area > best.current.area)) {
-        best.current = { video: element, area };
-      }
-    }
+function isVideoElement(element: Element): element is HTMLVideoElement {
+  return element instanceof HTMLVideoElement;
+}
 
-    if (depth >= maxDepth) return;
-    for (const child of element.children) {
-      walk(child, depth + 1);
-    }
-  };
-
-  walk(root, 0);
-  return best.current?.video ?? null;
+function isAudioElement(element: Element): element is HTMLAudioElement {
+  return element instanceof HTMLAudioElement;
 }
 
 function findMediaUnderPointInScope(
@@ -185,25 +200,39 @@ function findMediaUnderPointInScope(
   let scope: Element | null = hit;
 
   for (let level = 0; level < MEDIA_SEARCH_ANCESTOR_LEVELS && scope; level += 1) {
-    const image = findLargestImageContainingPoint(
+    const image = findLargestElementContainingPoint(
       scope,
       clientX,
       clientY,
       MEDIA_SEARCH_DESCENDANT_DEPTH,
+      isImageElement,
     );
     if (image) {
       const media = mediaFromElement(image);
       if (media) return media;
     }
 
-    const video = findVideoContainingPoint(
+    const video = findLargestElementContainingPoint(
       scope,
       clientX,
       clientY,
       MEDIA_SEARCH_DESCENDANT_DEPTH,
+      isVideoElement,
     );
     if (video) {
       const media = mediaFromElement(video);
+      if (media) return media;
+    }
+
+    const audio = findLargestElementContainingPoint(
+      scope,
+      clientX,
+      clientY,
+      MEDIA_SEARCH_DESCENDANT_DEPTH,
+      isAudioElement,
+    );
+    if (audio) {
+      const media = mediaFromElement(audio);
       if (media) return media;
     }
 
@@ -234,8 +263,10 @@ export function collectHitElements(
     }
   }
 
-  for (const element of documentRoot.elementsFromPoint(clientX, clientY)) {
-    push(element);
+  if (typeof documentRoot.elementsFromPoint === 'function') {
+    for (const element of documentRoot.elementsFromPoint(clientX, clientY)) {
+      push(element);
+    }
   }
 
   return ordered;
@@ -284,7 +315,7 @@ export function findMediaElementAtPoint(
   clientX: number,
   clientY: number,
   composedPath?: EventTarget[],
-): HTMLImageElement | HTMLVideoElement | null {
+): HTMLImageElement | HTMLVideoElement | HTMLAudioElement | null {
   const hitElements = collectHitElements(
     documentRoot,
     clientX,
@@ -294,8 +325,12 @@ export function findMediaElementAtPoint(
 
   for (const element of hitElements) {
     if (
-      (element instanceof HTMLImageElement || element instanceof HTMLVideoElement)
-      && mediaFromElement(element)
+      (
+        element instanceof HTMLImageElement ||
+        element instanceof HTMLVideoElement ||
+        element instanceof HTMLAudioElement
+      ) &&
+      mediaFromElement(element)
     ) {
       return element;
     }
@@ -304,21 +339,32 @@ export function findMediaElementAtPoint(
   for (const element of hitElements) {
     let scope: Element | null = element;
     for (let level = 0; level < MEDIA_SEARCH_ANCESTOR_LEVELS && scope; level += 1) {
-      const image = findLargestImageContainingPoint(
+      const image = findLargestElementContainingPoint(
         scope,
         clientX,
         clientY,
         MEDIA_SEARCH_DESCENDANT_DEPTH,
+        isImageElement,
       );
       if (image && mediaFromElement(image)) return image;
 
-      const video = findVideoContainingPoint(
+      const video = findLargestElementContainingPoint(
         scope,
         clientX,
         clientY,
         MEDIA_SEARCH_DESCENDANT_DEPTH,
+        isVideoElement,
       );
       if (video && mediaFromElement(video)) return video;
+
+      const audio = findLargestElementContainingPoint(
+        scope,
+        clientX,
+        clientY,
+        MEDIA_SEARCH_DESCENDANT_DEPTH,
+        isAudioElement,
+      );
+      if (audio && mediaFromElement(audio)) return audio;
 
       scope = scope.parentElement;
     }

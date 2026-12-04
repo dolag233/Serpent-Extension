@@ -25,6 +25,7 @@ import {
   type ExtensionSaveBehavior,
 } from './preferences';
 import {
+  AUDIO_LINK_EXTENSIONS,
   deliverSaveOnline,
   deliverSaveUpload,
   fetchSerpentCollections,
@@ -72,12 +73,17 @@ interface SerpentContextMenuClickData {
 }
 
 const MENU_ROOT_ID = 'serpent-save';
+const MENU_SAVE_AUDIO_LINK_ID = 'serpent-save-audio-link';
 const MENU_SAVE_WEBPAGE_ID = 'serpent-save-webpage';
 const MENU_SAVE_ONLINE_VIDEO_ID = 'serpent-save-online-video';
 const MENU_ROOT_FOLDER_ID = 'serpent-save-root';
 const MENU_SEPARATOR_ID = 'serpent-save-sep';
 const MENU_NOTICE_ID = 'serpent-save-notice';
 const MENU_PAGE_ID = 'serpent-page';
+const AUDIO_LINK_TARGET_URL_PATTERNS = AUDIO_LINK_EXTENSIONS.flatMap((ext) => [
+  `*://*/*${ext}`,
+  `*://*/*${ext}?*`,
+]);
 const PAGE_MENU_ITEMS = [
   { id: 'serpent-page-batch', title: '批量收藏此页（Alt+1）' },
   { id: 'serpent-page-visible', title: '截取可见区域（Alt+3）' },
@@ -109,8 +115,8 @@ class BatchCommitCancelled extends Error {
 let dynamicFolderMenuIds: string[] = [];
 let pageActionsVisible = true;
 let saveMenuVisible = true;
-const SAVE_MENU_CONTEXTS = ['image', 'video', 'link'] as Array<
-  'image' | 'video' | 'link'
+const SAVE_MENU_CONTEXTS = ['image', 'video', 'audio', 'link'] as Array<
+  'image' | 'video' | 'audio' | 'link'
 >;
 const CAPTURE_GAP_MS = 600;
 let nextCaptureAt = 0;
@@ -165,7 +171,8 @@ function collectionsAsFolderOptions(
 async function createMenuItem(properties: {
   id: string;
   title?: string;
-  contexts?: Array<'image' | 'video' | 'page' | 'selection' | 'link'>;
+  contexts?: Array<'image' | 'video' | 'audio' | 'page' | 'selection' | 'link'>;
+  targetUrlPatterns?: string[];
   parentId?: string;
   enabled?: boolean;
   type?: 'normal' | 'separator';
@@ -217,7 +224,8 @@ async function createTrackedMenuItem(
   properties: {
     id: string;
     title?: string;
-    contexts?: Array<'image' | 'video' | 'page' | 'selection' | 'link'>;
+    contexts?: Array<'image' | 'video' | 'audio' | 'page' | 'selection' | 'link'>;
+    targetUrlPatterns?: string[];
     parentId?: string;
     enabled?: boolean;
     type?: 'normal' | 'separator';
@@ -265,6 +273,13 @@ async function createStaticMenus(): Promise<void> {
     id: MENU_ROOT_ID,
     title: saveMenuTitle(connected),
     contexts: SAVE_MENU_CONTEXTS,
+    enabled: connected,
+  });
+  await createMenuItem({
+    id: MENU_SAVE_AUDIO_LINK_ID,
+    title: connected ? '保存音频到 Serpent' : '保存音频到 Serpent（未连接）',
+    contexts: ['link'],
+    targetUrlPatterns: AUDIO_LINK_TARGET_URL_PATTERNS,
     enabled: connected,
   });
   await createMenuItem({
@@ -438,15 +453,31 @@ function storedSelection(
   };
 }
 
-function storedContextMedia(value: unknown, frameId?: number): {
-  kind: 'image' | 'video';
-  mediaUrl: string;
-  selection: MediaSelection;
-} | null {
+function storedContextMedia(value: unknown, frameId?: number):
+  | {
+      kind: 'image' | 'video';
+      mediaUrl: string;
+      selection: MediaSelection;
+    }
+  | {
+      kind: 'audio';
+      mediaUrl: string;
+      pageUrl: string;
+      selection?: undefined;
+    }
+  | null {
   if (!value || typeof value !== 'object') return null;
   const kind = Reflect.get(value, 'kind');
   const mediaUrl = Reflect.get(value, 'mediaUrl');
-  if ((kind !== 'image' && kind !== 'video') || typeof mediaUrl !== 'string' || !mediaUrl) {
+  if (typeof mediaUrl !== 'string' || !mediaUrl) {
+    return null;
+  }
+  if (kind === 'audio') {
+    const pageUrl = Reflect.get(value, 'pageUrl');
+    if (typeof pageUrl !== 'string' || !pageUrl) return null;
+    return { kind: 'audio', mediaUrl, pageUrl };
+  }
+  if (kind !== 'image' && kind !== 'video') {
     return null;
   }
   const rawSelection = Reflect.get(value, 'selection');
@@ -515,11 +546,20 @@ async function linkClickHasMedia(tabId: number | undefined, frameUrl?: string): 
   return storedContextMedia(media) !== null;
 }
 
-async function contextMediaForEvent(info: SerpentContextMenuClickData): Promise<{
-  kind: 'image' | 'video';
-  mediaUrl: string;
-  selection: MediaSelection;
-} | null> {
+async function contextMediaForEvent(info: SerpentContextMenuClickData): Promise<
+  | {
+      kind: 'image' | 'video';
+      mediaUrl: string;
+      selection: MediaSelection;
+    }
+  | {
+      kind: 'audio';
+      mediaUrl: string;
+      pageUrl: string;
+      selection?: undefined;
+    }
+  | null
+> {
   const tabId = info.tab?.id;
   if (tabId == null || info.frameId === undefined || typeof info.srcUrl !== 'string') return null;
   const value = await browser.tabs.sendMessage(
@@ -533,7 +573,8 @@ async function contextMediaForEvent(info: SerpentContextMenuClickData): Promise<
   ).catch(() => null);
   const media = storedContextMedia(value, info.frameId);
   if (!media || media.mediaUrl !== info.srcUrl) return null;
-  if (typeof info.pageUrl === 'string' && media.selection.pageUrl !== info.pageUrl) return null;
+  const mediaPageUrl = media.selection ? media.selection.pageUrl : media.pageUrl;
+  if (typeof info.pageUrl === 'string' && mediaPageUrl !== info.pageUrl) return null;
   return media;
 }
 
@@ -547,6 +588,10 @@ function refreshOpenContextMenu(): void {
 async function syncSaveMenuEnabled(connected: boolean): Promise<void> {
   await updateMenuItem(MENU_ROOT_ID, {
     title: saveMenuTitle(connected),
+    enabled: connected,
+  });
+  await updateMenuItem(MENU_SAVE_AUDIO_LINK_ID, {
+    title: connected ? '保存音频到 Serpent' : '保存音频到 Serpent（未连接）',
     enabled: connected,
   });
   await updateMenuItem(MENU_SAVE_WEBPAGE_ID, {
@@ -1636,6 +1681,32 @@ async function handleContextMenuClick(
     return;
   }
 
+  if (info.menuItemId === MENU_SAVE_AUDIO_LINK_ID) {
+    const intent = saveIntentFromContextMenu({
+      mediaType: info.mediaType,
+      pageUrl: info.pageUrl ?? info.tab?.url,
+      srcUrl: info.srcUrl,
+      linkUrl: info.linkUrl,
+    });
+    if (!intent) {
+      const notification = {
+        title: '无法保存到 Serpent',
+        message: '这个音频或页面不是可下载的 HTTP(S) 地址。',
+      };
+      showNotification(notification);
+      notifySaveFeedback(info.tab, { state: 'done', ...notification }, info.frameId);
+      return;
+    }
+    notifySaveFeedback(info.tab, { state: 'saving' }, info.frameId);
+    const notification = await saveIntentAndNotify(
+      intent,
+      undefined,
+      { tabId: info.tab?.id, frameId: info.frameId },
+    );
+    notifySaveFeedback(info.tab, { state: 'done', ...notification }, info.frameId);
+    return;
+  }
+
   const targetFolderId = parseFolderMenuId(info.menuItemId);
   if (targetFolderId === undefined) return;
 
@@ -1644,18 +1715,16 @@ async function handleContextMenuClick(
     mediaType: info.mediaType,
     pageUrl: info.pageUrl,
     srcUrl: info.srcUrl,
+    linkUrl: info.linkUrl,
     selection: contextual?.selection,
   });
   if (!intent && contextual) {
-    const media = contextual;
-    if (media) {
-      intent = {
-        kind: media.kind,
-        sourcePageUrl: media.selection.pageUrl,
-        mediaUrl: media.mediaUrl,
-        selection: media.selection,
-      };
-    }
+    intent = {
+      kind: contextual.kind,
+      sourcePageUrl: contextual.selection ? contextual.selection.pageUrl : contextual.pageUrl,
+      mediaUrl: contextual.mediaUrl,
+      ...(contextual.selection ? { selection: contextual.selection } : {}),
+    };
   }
   if (!intent) {
     showNotification({
@@ -1771,7 +1840,7 @@ browser.runtime.onMessage.addListener(async (
     const targetFolderId = Reflect.get(intentValue, 'targetFolderId');
     const targetCollectionId = Reflect.get(intentValue, 'targetCollectionId');
     if (
-      (kind !== 'image' && kind !== 'video') ||
+      (kind !== 'image' && kind !== 'video' && kind !== 'audio') ||
       typeof sourcePageUrl !== 'string' ||
       typeof mediaUrl !== 'string'
     ) {
@@ -1783,12 +1852,14 @@ browser.runtime.onMessage.addListener(async (
       };
     }
 
-    const selection = storedSelection(
-      Reflect.get(intentValue, 'selection'),
-      kind,
-      mediaUrl,
-      sender.frameId,
-    );
+    const selection = kind === 'audio'
+      ? undefined
+      : storedSelection(
+          Reflect.get(intentValue, 'selection'),
+          kind,
+          mediaUrl,
+          sender.frameId,
+        );
 
     const saveIntent: SaveIntent = {
       kind,
@@ -1910,7 +1981,8 @@ if (browser.contextMenus.onShown) {
   browser.contextMenus.onShown.addListener((info, tab) => {
     const contexts = info.contexts;
     const showPageActions = pageActionsBelong(contexts);
-    const onNativeMedia = contexts.includes('image') || contexts.includes('video');
+    const onNativeMedia =
+      contexts.includes('image') || contexts.includes('video') || contexts.includes('audio');
     void (async () => {
       let showSave = onNativeMedia;
       let saveVisibilityKnown = onNativeMedia;

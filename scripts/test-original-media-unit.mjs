@@ -2696,3 +2696,87 @@ test('deliverSaveOnline posts /save-online for HTTP(S) URLs and rejects invalid 
     title: 'Sample Video',
   });
 });
+
+test('audio context menu intents, sniffing, and browser audio saves work end-to-end', async () => {
+  assert.equal(saveClient.isAudioUrl('https://cdn.example/sound/theme.mp3?token=1'), true);
+  assert.equal(saveClient.isAudioUrl('https://cdn.example/sound/page.html'), false);
+
+  assert.deepEqual(
+    saveClient.saveIntentFromContextMenu({
+      mediaType: 'audio',
+      pageUrl: 'https://site.example/listen',
+      srcUrl: 'https://cdn.example/audio/track',
+    }),
+    {
+      kind: 'audio',
+      sourcePageUrl: 'https://site.example/listen',
+      mediaUrl: 'https://cdn.example/audio/track',
+    },
+  );
+
+  assert.deepEqual(
+    saveClient.saveIntentFromContextMenu({
+      pageUrl: 'https://site.example/downloads',
+      linkUrl: 'https://cdn.example/audio/effect.flac?dl=1',
+    }),
+    {
+      kind: 'audio',
+      sourcePageUrl: 'https://site.example/downloads',
+      mediaUrl: 'https://cdn.example/audio/effect.flac?dl=1',
+    },
+  );
+
+  assert.equal(
+    saveClient.saveIntentFromContextMenu({
+      pageUrl: 'https://site.example/downloads',
+      linkUrl: 'https://cdn.example/archive.zip',
+    }),
+    undefined,
+  );
+
+  const mp3Bytes = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00]);
+  assert.equal(saveClient.sniffContentType(mp3Bytes.buffer), 'audio/mpeg');
+
+  const m4aBytes = new Uint8Array(16);
+  m4aBytes.set([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]);
+  assert.equal(saveClient.sniffContentType(m4aBytes.buffer), 'audio/mp4');
+
+  const webmAudioBytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81]);
+  assert.equal(saveClient.sniffContentType(webmAudioBytes.buffer, 'audio'), 'audio/webm');
+  assert.equal(saveClient.sniffContentType(webmAudioBytes.buffer, 'video'), 'video/webm');
+
+  const requests = [];
+  const fetchFn = async (url, init = {}) => {
+    requests.push({ url: String(url), method: init.method ?? 'GET', headers: init.headers });
+    if (String(url) === 'https://cdn.example/audio/track') {
+      return new Response(mp3Bytes, {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream' },
+      });
+    }
+    if (String(url).endsWith('/save-upload')) {
+      return new Response(JSON.stringify({ status: 'accepted' }), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    throw new Error(`unexpected request: ${url}`);
+  };
+
+  const outcome = await saveClient.saveMediaViaBrowser(
+    {
+      kind: 'audio',
+      sourcePageUrl: 'https://site.example/listen',
+      mediaUrl: 'https://cdn.example/audio/track',
+    },
+    { notificationsEnabled: true, focusAppAfterSave: false, revealInLibraryAfterSave: false },
+    fetchFn,
+  );
+  assert.deepEqual(outcome, { kind: 'accepted', savedVersion: 'preview' });
+  const upload = requests.find((entry) => entry.url.endsWith('/save-upload'));
+  assert.ok(upload);
+  assert.equal(upload.headers['X-Serpent-Kind'], 'audio');
+  assert.equal(upload.headers['X-Serpent-Content-Type'], 'audio/mpeg');
+  assert.equal(decodeURIComponent(upload.headers['X-Serpent-Filename']), 'audio.mp3');
+  assert.equal(saveClient.alignFilenameWithContentType('track.bin', 'audio/flac'), 'track.flac');
+});

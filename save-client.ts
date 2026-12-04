@@ -13,7 +13,7 @@ export const MAX_BROWSER_FETCH_BYTES = 500 * 1024 * 1024;
 const BEHANCE_CANDIDATE_HEADERS_TIMEOUT_MS = 15_000;
 
 export interface SaveIntent {
-  kind: 'image' | 'video';
+  kind: 'image' | 'video' | 'audio';
   sourcePageUrl: string;
   /** Compatibility alias; new intents keep this equal to selection.previewUrl. */
   mediaUrl: string;
@@ -47,6 +47,7 @@ export interface ContextMenuMediaInfo {
   mediaType?: 'image' | 'video' | 'audio';
   pageUrl?: string;
   srcUrl?: string;
+  linkUrl?: string;
   selection?: MediaSelection;
 }
 
@@ -147,17 +148,58 @@ function isHttpUrl(value: string | undefined): value is string {
   }
 }
 
+export const AUDIO_LINK_EXTENSIONS = [
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.oga',
+  '.opus',
+  '.m4a',
+  '.aac',
+  '.flac',
+  '.aif',
+  '.aiff',
+] as const;
+
+export function isAudioUrl(value: string | undefined): boolean {
+  if (!isHttpUrl(value)) return false;
+  try {
+    const pathname = new URL(value).pathname.toLowerCase();
+    return AUDIO_LINK_EXTENSIONS.some((ext) => pathname.endsWith(ext));
+  } catch {
+    return false;
+  }
+}
+
 export function saveIntentFromContextMenu(
   info: ContextMenuMediaInfo,
 ): SaveIntent | undefined {
-  if (!isHttpUrl(info.srcUrl) || !isHttpUrl(info.pageUrl)) return undefined;
+  if (!isHttpUrl(info.pageUrl)) return undefined;
 
-  return {
-    kind: info.mediaType === 'video' ? 'video' : 'image',
-    sourcePageUrl: info.pageUrl,
-    mediaUrl: info.srcUrl,
-    ...(info.selection ? { selection: info.selection } : {}),
-  };
+  if (isHttpUrl(info.srcUrl)) {
+    const kind: SaveIntent['kind'] =
+      info.mediaType === 'video'
+        ? 'video'
+        : info.mediaType === 'audio'
+          ? 'audio'
+          : 'image';
+    return {
+      kind,
+      sourcePageUrl: info.pageUrl,
+      mediaUrl: info.srcUrl,
+      ...(info.selection && info.selection.kind === kind ? { selection: info.selection } : {}),
+    };
+  }
+
+  if (isHttpUrl(info.linkUrl) && isAudioUrl(info.linkUrl)) {
+    return {
+      kind: 'audio',
+      sourcePageUrl: info.pageUrl,
+      mediaUrl: info.linkUrl,
+    };
+  }
+
+  return undefined;
 }
 
 function rejectionReason(body: string): string | undefined {
@@ -423,6 +465,7 @@ function filenameFromUrl(mediaUrl: string, contentType: string): string {
     // Fall through.
   }
   if (contentType.startsWith('video/')) return 'video.bin';
+  if (contentType.startsWith('audio/')) return 'audio.bin';
   if (contentType === 'image/png') return 'image.png';
   if (contentType === 'image/jpeg') return 'image.jpg';
   if (contentType === 'image/webp') return 'image.webp';
@@ -442,6 +485,24 @@ const CONTENT_TYPE_EXTENSIONS: Readonly<Record<string, readonly string[]>> = {
   'video/webm': ['.webm'],
   'video/x-msvideo': ['.avi'],
   'video/x-ms-wmv': ['.wmv'],
+  'audio/mpeg': ['.mp3'],
+  'audio/mp3': ['.mp3'],
+  'audio/wav': ['.wav'],
+  'audio/x-wav': ['.wav'],
+  'audio/wave': ['.wav'],
+  'audio/ogg': ['.ogg', '.oga', '.opus'],
+  'application/ogg': ['.ogg', '.oga', '.opus'],
+  'audio/opus': ['.opus'],
+  'audio/mp4': ['.m4a'],
+  'audio/x-m4a': ['.m4a'],
+  'audio/m4a': ['.m4a'],
+  'audio/aac': ['.aac'],
+  'audio/x-aac': ['.aac'],
+  'audio/flac': ['.flac'],
+  'audio/x-flac': ['.flac'],
+  'audio/webm': ['.webm'],
+  'audio/aiff': ['.aif', '.aiff'],
+  'audio/x-aiff': ['.aif', '.aiff'],
 };
 
 const CONTENT_TYPE_PREFERRED_EXTENSION: Readonly<Record<string, string>> = {
@@ -456,6 +517,24 @@ const CONTENT_TYPE_PREFERRED_EXTENSION: Readonly<Record<string, string>> = {
   'video/webm': '.webm',
   'video/x-msvideo': '.avi',
   'video/x-ms-wmv': '.wmv',
+  'audio/mpeg': '.mp3',
+  'audio/mp3': '.mp3',
+  'audio/wav': '.wav',
+  'audio/x-wav': '.wav',
+  'audio/wave': '.wav',
+  'audio/ogg': '.ogg',
+  'application/ogg': '.ogg',
+  'audio/opus': '.opus',
+  'audio/mp4': '.m4a',
+  'audio/x-m4a': '.m4a',
+  'audio/m4a': '.m4a',
+  'audio/aac': '.aac',
+  'audio/x-aac': '.aac',
+  'audio/flac': '.flac',
+  'audio/x-flac': '.flac',
+  'audio/webm': '.webm',
+  'audio/aiff': '.aiff',
+  'audio/x-aiff': '.aiff',
 };
 
 function fileExtension(filename: string): string {
@@ -496,7 +575,10 @@ function asciiAtBytes(bytes: Uint8Array, offset: number, text: string): boolean 
 }
 
 /** Sniff media type when servers return application/octet-stream or omit it. */
-export function sniffContentType(body: ArrayBuffer): string | undefined {
+export function sniffContentType(
+  body: ArrayBuffer,
+  kindHint?: SaveIntent['kind'],
+): string | undefined {
   const bytes = new Uint8Array(body, 0, Math.min(64, body.byteLength));
   if (startsWithBytes(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
     return 'image/png';
@@ -505,15 +587,41 @@ export function sniffContentType(body: ArrayBuffer): string | undefined {
   if (asciiAtBytes(bytes, 0, 'GIF87a') || asciiAtBytes(bytes, 0, 'GIF89a')) {
     return 'image/gif';
   }
-  if (asciiAtBytes(bytes, 0, 'RIFF') && asciiAtBytes(bytes, 8, 'WEBP')) {
-    return 'image/webp';
+  if (asciiAtBytes(bytes, 0, 'RIFF')) {
+    if (asciiAtBytes(bytes, 8, 'WEBP')) return 'image/webp';
+    if (asciiAtBytes(bytes, 8, 'WAVE')) return 'audio/wav';
   }
   if (asciiAtBytes(bytes, 0, 'BM')) return 'image/bmp';
   if (bytes.length >= 16 && asciiAtBytes(bytes, 4, 'ftyp') && /^(?:avif|avis)$/i.test(String.fromCharCode(...bytes.slice(8, 12)))) {
     return 'image/avif';
   }
-  if (bytes.length >= 12 && asciiAtBytes(bytes, 4, 'ftyp')) return 'video/mp4';
-  if (startsWithBytes(bytes, [0x1a, 0x45, 0xdf, 0xa3])) return 'video/webm';
+  if (bytes.length >= 12 && asciiAtBytes(bytes, 4, 'ftyp')) {
+    if (
+      kindHint === 'audio' ||
+      asciiAtBytes(bytes, 8, 'M4A ') ||
+      asciiAtBytes(bytes, 8, 'M4B ')
+    ) {
+      return 'audio/mp4';
+    }
+    return 'video/mp4';
+  }
+  if (startsWithBytes(bytes, [0x1a, 0x45, 0xdf, 0xa3])) {
+    return kindHint === 'audio' ? 'audio/webm' : 'video/webm';
+  }
+  if (asciiAtBytes(bytes, 0, 'ID3')) return 'audio/mpeg';
+  if (asciiAtBytes(bytes, 0, 'OggS')) return 'audio/ogg';
+  if (asciiAtBytes(bytes, 0, 'fLaC')) return 'audio/flac';
+  if (
+    asciiAtBytes(bytes, 0, 'FORM') &&
+    (asciiAtBytes(bytes, 8, 'AIFF') || asciiAtBytes(bytes, 8, 'AIFC'))
+  ) {
+    return 'audio/aiff';
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff) {
+    const second = bytes[1] ?? 0;
+    if ((second & 0xf6) === 0xf0) return 'audio/aac';
+    if ((second & 0xe0) === 0xe0) return 'audio/mpeg';
+  }
   if (startsWithBytes(bytes, [0x49, 0x49, 0x2a, 0x00]) || startsWithBytes(bytes, [0x4d, 0x4d, 0x00, 0x2a])) {
     return 'image/tiff';
   }
@@ -621,7 +729,7 @@ function isHlsOrDashManifest(bytes: Uint8Array, contentType: string): boolean {
 /** Check both media signature and container structure before any upload. */
 export async function validateMediaBody(
   body: ArrayBuffer,
-  kind: 'image' | 'video',
+  kind: SaveIntent['kind'],
   declaredContentType: string,
 ): Promise<{ contentType: string } | { error: string }> {
   const bytes = new Uint8Array(body);
@@ -631,12 +739,29 @@ export async function validateMediaBody(
   if (/^(?:text\/|application\/(?:json|xml|xhtml)|text\/html)/i.test(declared)) {
     return { error: 'response is not a media file' };
   }
-  const sniffed = sniffContentType(body);
-  if (!sniffed) return { error: 'unrecognized media data' };
+  const sniffed = sniffContentType(body, kind);
+  if (!sniffed) {
+    if (
+      kind === 'audio' &&
+      (declared.startsWith('audio/') || declared === 'application/ogg') &&
+      !/^\s*[<[{]/u.test(new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 64))))
+    ) {
+      return { contentType: declared === 'application/ogg' ? 'audio/ogg' : declared };
+    }
+    return { error: 'unrecognized media data' };
+  }
   if (kind === 'image' && !sniffed.startsWith('image/')) return { error: 'candidate is not an image' };
   if (kind === 'video' && !sniffed.startsWith('video/')) return { error: 'candidate is not a video' };
+  if (kind === 'audio' && !sniffed.startsWith('audio/')) return { error: 'candidate is not an audio file' };
   if (declared.startsWith('image/') && !sniffed.startsWith('image/')) return { error: 'media type mismatch' };
-  if (declared.startsWith('video/') && !sniffed.startsWith('video/')) return { error: 'media type mismatch' };
+  if (
+    declared.startsWith('video/') &&
+    !sniffed.startsWith('video/') &&
+    !(kind === 'audio' && (sniffed === 'audio/mp4' || sniffed === 'audio/webm'))
+  ) {
+    return { error: 'media type mismatch' };
+  }
+  if (declared.startsWith('audio/') && !sniffed.startsWith('audio/')) return { error: 'media type mismatch' };
 
   if (sniffed === 'image/png' && !validPng(bytes)) return { error: 'image data is incomplete' };
   if (sniffed === 'image/jpeg' && !validJpeg(bytes)) return { error: 'image data is incomplete' };
@@ -1008,14 +1133,16 @@ function fetchWithResponseHeadersTimeout(fetchFn: FetchFunction, timeoutMs: numb
 
 function candidatesForIntent(intent: SaveIntent): Array<{
   url: string;
-  kind: 'image' | 'video';
+  kind: SaveIntent['kind'];
   source: string;
   contentId?: string;
   mediaIndex?: number;
 }> {
   const previewUrl = intent.selection?.previewUrl ?? intent.mediaUrl;
   const preview = { url: previewUrl, kind: intent.kind, source: 'preview' };
-  if (!intent.selection || intent.preferOriginalMedia === false) return [preview];
+  if (intent.kind === 'audio' || !intent.selection || intent.preferOriginalMedia === false) {
+    return [preview];
+  }
   const upgrades = intent.selection.candidates
     .filter((candidate) => candidate.source !== 'preview')
     .filter((candidate) => candidate.kind === intent.kind)
@@ -1098,7 +1225,7 @@ function likelyStreamManifest(url: string): boolean {
 
 async function trySegmentedCandidate(
   intent: SaveIntent,
-  candidate: { url: string; kind: 'image' | 'video'; source: string },
+  candidate: { url: string; kind: SaveIntent['kind']; source: string },
   behavior: ExtensionSaveBehavior,
   fetchFn: FetchFunction,
   requestId: string,
@@ -1108,7 +1235,7 @@ async function trySegmentedCandidate(
   reason?: string;
   outcome?: SaveOutcome;
 }> {
-  if (candidate.kind !== 'video') return { state: 'not-segmented' };
+  if (intent.kind !== 'video' || candidate.kind !== 'video') return { state: 'not-segmented' };
   const segmented = await transferFn({
     kind: intent.kind,
     sourcePageUrl: intent.sourcePageUrl,
@@ -1118,7 +1245,7 @@ async function trySegmentedCandidate(
     ...(intent.expectedLibraryId === undefined ? {} : { expectedLibraryId: intent.expectedLibraryId }),
     ...(intent.targetFolderId === undefined ? {} : { targetFolderId: intent.targetFolderId }),
     ...(intent.targetCollectionId ? { targetCollectionId: intent.targetCollectionId } : {}),
-  }, candidate, {
+  }, { url: candidate.url, kind: 'video', source: candidate.source }, {
     fetchFn: fetchFn as unknown as (input: string, init?: RequestInit) => Promise<Response>,
     behavior: {
       notificationsEnabled: behavior.notificationsEnabled,

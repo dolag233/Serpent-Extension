@@ -66,7 +66,11 @@ function isExtensionUi(element: Element): boolean {
   return element.closest('[data-serpent-ui]') !== null;
 }
 
-function collectedFromTarget(target: MediaTarget, width: number, height: number): CollectedMedia {
+function collectedFromTarget(
+  target: Extract<MediaTarget, { kind: 'image' | 'video' }>,
+  width: number,
+  height: number,
+): CollectedMedia {
   const selection = target.selection;
   return {
     key: stableKey(selection),
@@ -86,7 +90,7 @@ export function collectPageMedia(doc: Document): CollectedMedia[] {
   for (const img of doc.querySelectorAll('img')) {
     if (isExtensionUi(img)) continue;
     const target = mediaFromElement(img);
-    if (!target || !target.selection.previewUrl) continue;
+    if (!target || target.kind !== 'image' || !target.selection.previewUrl) continue;
     const size = sizeOfImage(img);
     pushUnique(items, collectedFromTarget(target, size.width, size.height));
   }
@@ -94,7 +98,7 @@ export function collectPageMedia(doc: Document): CollectedMedia[] {
   for (const video of doc.querySelectorAll('video')) {
     if (isExtensionUi(video)) continue;
     const target = mediaFromElement(video);
-    if (!target || !target.selection.previewUrl) continue;
+    if (!target || target.kind !== 'video' || !target.selection.previewUrl) continue;
     const rect = video.getBoundingClientRect();
     pushUnique(items, collectedFromTarget(
       target,

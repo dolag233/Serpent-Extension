@@ -17,9 +17,9 @@ import { siteAdapterForUrl } from './media-resolution/resolve';
 // 右键菜单保存（background.ts）通过此消息把「保存中/保存结果」反馈到当前页面。
 // 同步处理、不回复：background 端 tabs.sendMessage 已用 catch 吞掉无响应错误。
 let lastContextMedia: {
-  kind: 'image' | 'video';
+  kind: 'image' | 'video' | 'audio';
   mediaUrl: string;
-  selection: MediaSelection;
+  selection?: MediaSelection;
   pageUrl: string;
   capturedAt: number;
 } | null = null;
@@ -235,12 +235,13 @@ browser.runtime.onMessage.addListener((message: unknown) => {
     const pageUrl = Reflect.get(message, 'pageUrl');
     const checkOnly = Reflect.get(message, 'checkOnly') === true;
     const record = lastContextMedia;
+    const expectedSrcUrl = record ? (record.selection?.previewUrl ?? record.mediaUrl) : undefined;
     if (
       !record ||
       Date.now() - record.capturedAt > 10_000 ||
       record.pageUrl !== window.location.href ||
       (typeof pageUrl === 'string' && pageUrl !== record.pageUrl) ||
-      (!checkOnly && (typeof srcUrl !== 'string' || srcUrl !== record.selection.previewUrl))
+      (!checkOnly && (typeof srcUrl !== 'string' || srcUrl !== expectedSrcUrl))
     ) {
       return checkOnly ? undefined : Promise.resolve(null);
     }
@@ -313,7 +314,7 @@ document.addEventListener('contextmenu', (event) => {
     ? {
       kind: media.kind,
       mediaUrl: media.mediaUrl,
-      selection: media.selection,
+      ...(media.selection ? { selection: media.selection } : {}),
       pageUrl,
       capturedAt: Date.now(),
     }
@@ -328,7 +329,7 @@ document.addEventListener('contextmenu', (event) => {
       kind: media.kind,
       sourcePageUrl: pageUrl,
       mediaUrl: media.mediaUrl,
-      selection: media.selection,
+      ...(media.selection ? { selection: media.selection } : {}),
     },
   }).then((response: unknown) => {
     const notification = response && typeof response === 'object'
@@ -381,7 +382,7 @@ document.addEventListener(
     lastContextMedia = {
       kind: media.kind,
       mediaUrl: media.mediaUrl,
-      selection: media.selection,
+      ...(media.selection ? { selection: media.selection } : {}),
       pageUrl: window.location.href,
       capturedAt: Date.now(),
     };

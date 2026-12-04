@@ -712,7 +712,7 @@ async function requestSave(
     kind: media.kind,
     sourcePageUrl: window.location.href,
     mediaUrl: media.mediaUrl,
-    selection: media.selection,
+    ...(media.selection ? { selection: media.selection } : {}),
     targetFolderId: collectionMode ? null : targetFolderId,
     ...(collectionMode && targetFolderId
       ? { targetCollectionId: targetFolderId }
@@ -962,7 +962,9 @@ export function applyDragGhostThumbnail(event: DragEvent): void {
     event.clientY,
     event.composedPath(),
   );
-  if (!source) return;
+  if (!(source instanceof HTMLImageElement) && !(source instanceof HTMLVideoElement)) {
+    return;
+  }
 
   const sourceWidth =
     source instanceof HTMLImageElement ? source.naturalWidth : source.videoWidth;
