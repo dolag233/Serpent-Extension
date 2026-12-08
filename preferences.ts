@@ -13,10 +13,23 @@ import {
   type SyncStorageLike,
 } from './media-resolution/preferences';
 
+import {
+  DEFAULT_SHORTCUT_BINDINGS,
+  SHORTCUT_BINDINGS_KEY,
+  shortcutBindingsFromStored,
+  type ShortcutBindings,
+  type ShortcutCommandId,
+} from './shortcuts';
+
 export {
   BATCH_FILTER_KEY,
+  DEFAULT_SHORTCUT_BINDINGS,
   PREFER_ORIGINAL_MEDIA_KEY,
+  SHORTCUT_BINDINGS_KEY,
   preferOriginalMediaFromStored,
+  shortcutBindingsFromStored,
+  type ShortcutBindings,
+  type ShortcutCommandId,
   type SyncStorageLike,
 };
 
@@ -201,4 +214,13 @@ export async function rememberBatchTarget(
   await browser.storage.local.set({
     [BATCH_TARGET_KEY]: { ...base, [key]: id },
   });
+}
+
+export async function readShortcutBindings(): Promise<ShortcutBindings> {
+  const values = await browser.storage.sync.get(SHORTCUT_BINDINGS_KEY);
+  return shortcutBindingsFromStored(values[SHORTCUT_BINDINGS_KEY]);
+}
+
+export async function writeShortcutBindings(bindings: ShortcutBindings): Promise<void> {
+  await browser.storage.sync.set({ [SHORTCUT_BINDINGS_KEY]: bindings });
 }

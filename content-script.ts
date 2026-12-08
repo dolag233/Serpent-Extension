@@ -4,10 +4,17 @@ import { openBatchPanel, setBatchProgress } from './batch-panel';
 import { resolveMediaTargetAtPoint } from './media-target';
 import { startCapture, type CaptureMode } from './page-capture';
 import {
+  DEFAULT_SHORTCUT_BINDINGS,
   DRAG_RADIAL_MENU_ENABLED_KEY,
   dragRadialMenuEnabledFromStored,
   readDragRadialMenuEnabled,
+  readShortcutBindings,
+  SHORTCUT_BINDINGS_KEY,
+  shortcutBindingsFromStored,
+  type ShortcutBindings,
+  type ShortcutCommandId,
 } from './preferences';
+import { matchesShortcutEvent } from './shortcuts';
 import { applyDragGhostThumbnail, startRadialSaveMenu } from './radial-menu';
 import { showSaveToast } from './save-bubble';
 import type { MediaSelection } from './media-resolution/types';
@@ -265,13 +272,19 @@ browser.runtime.onMessage.addListener((message: unknown) => {
     return undefined;
   }
   if (type === 'serpent-open-batch') {
-    openBatchPanel();
+    if (!shouldSkipDuplicateCommand('batch-save')) {
+      openBatchPanel();
+    }
     return Promise.resolve({ ok: true });
   }
   if (type === 'serpent-start-capture') {
-    const mode = Reflect.get(message, 'mode');
-    if (mode === 'visible' || mode === 'area' || mode === 'element' || mode === 'page') {
-      startCapture(mode as CaptureMode);
+    const rawMode = Reflect.get(message, 'mode');
+    if (rawMode === 'visible' || rawMode === 'area' || rawMode === 'element' || rawMode === 'page') {
+      const mode: CaptureMode = rawMode;
+      const cmdId: ShortcutCommandId = `capture-${mode}`;
+      if (!shouldSkipDuplicateCommand(cmdId)) {
+        startCapture(mode);
+      }
       return Promise.resolve({ ok: true });
     }
   }
@@ -359,11 +372,61 @@ let radialMenuEnabled = true;
 void readDragRadialMenuEnabled().then((enabled) => {
   radialMenuEnabled = enabled;
 });
+
+let shortcutBindings: ShortcutBindings = { ...DEFAULT_SHORTCUT_BINDINGS };
+void readShortcutBindings().then((bindings) => {
+  shortcutBindings = bindings;
+});
+
+let lastCommandTrigger: { command: ShortcutCommandId; at: number } | null = null;
+function shouldSkipDuplicateCommand(command: ShortcutCommandId): boolean {
+  const now = Date.now();
+  if (lastCommandTrigger && lastCommandTrigger.command === command && now - lastCommandTrigger.at < 250) {
+    return true;
+  }
+  lastCommandTrigger = { command, at: now };
+  return false;
+}
+
+function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.repeat || event.isComposing) return;
+    if (isEditableEventTarget(event.target)) return;
+    const commands = Object.entries(shortcutBindings) as Array<[ShortcutCommandId, string]>;
+    for (const [commandId, binding] of commands) {
+      if (!binding || !matchesShortcutEvent(binding, event)) continue;
+      event.preventDefault();
+      event.stopPropagation();
+      if (shouldSkipDuplicateCommand(commandId)) return;
+      if (commandId === 'batch-save') {
+        openBatchPanel();
+      } else {
+        const mode = commandId.replace('capture-', '') as CaptureMode;
+        startCapture(mode);
+      }
+      return;
+    }
+  },
+  true,
+);
+
 browser.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'sync') return;
   const change = changes[DRAG_RADIAL_MENU_ENABLED_KEY];
   if (change) {
     radialMenuEnabled = dragRadialMenuEnabledFromStored(change.newValue);
+  }
+  const shortcutChange = changes[SHORTCUT_BINDINGS_KEY];
+  if (shortcutChange) {
+    shortcutBindings = shortcutBindingsFromStored(shortcutChange.newValue);
   }
 });
 

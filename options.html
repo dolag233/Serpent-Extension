@@ -61,6 +61,54 @@
         </label>
       </section>
 
+      <section class="block">
+        <div class="block-head">
+          <h2>快捷键</h2>
+          <button id="shortcuts-reset" class="link-btn" type="button">恢复默认</button>
+        </div>
+        <div class="shortcut-list">
+          <div class="shortcut-row">
+            <span class="shortcut-label">批量收藏此页</span>
+            <div class="shortcut-controls">
+              <button class="shortcut-key" data-shortcut-command="batch-save" type="button">Alt+1</button>
+              <button class="shortcut-clear" data-shortcut-clear="batch-save" type="button" title="清除快捷键" aria-label="清除批量收藏快捷键">×</button>
+            </div>
+          </div>
+          <div class="shortcut-row">
+            <span class="shortcut-label">截取区域</span>
+            <div class="shortcut-controls">
+              <button class="shortcut-key" data-shortcut-command="capture-area" type="button">Alt+2</button>
+              <button class="shortcut-clear" data-shortcut-clear="capture-area" type="button" title="清除快捷键" aria-label="清除截取区域快捷键">×</button>
+            </div>
+          </div>
+          <div class="shortcut-row">
+            <span class="shortcut-label">截取可见区域</span>
+            <div class="shortcut-controls">
+              <button class="shortcut-key" data-shortcut-command="capture-visible" type="button">Alt+3</button>
+              <button class="shortcut-clear" data-shortcut-clear="capture-visible" type="button" title="清除快捷键" aria-label="清除截取可见区域快捷键">×</button>
+            </div>
+          </div>
+          <div class="shortcut-row">
+            <span class="shortcut-label">整页截图</span>
+            <div class="shortcut-controls">
+              <button class="shortcut-key" data-shortcut-command="capture-page" type="button">Alt+4</button>
+              <button class="shortcut-clear" data-shortcut-clear="capture-page" type="button" title="清除快捷键" aria-label="清除整页截图快捷键">×</button>
+            </div>
+          </div>
+          <div class="shortcut-row">
+            <span class="shortcut-label">截取元件</span>
+            <div class="shortcut-controls">
+              <button class="shortcut-key is-empty" data-shortcut-command="capture-element" type="button">未设置</button>
+              <button class="shortcut-clear" data-shortcut-clear="capture-element" type="button" title="清除快捷键" aria-label="清除截取元件快捷键" hidden>×</button>
+            </div>
+          </div>
+        </div>
+        <div class="shortcut-footer">
+          <p class="hint">点击按键后直接按下新组合键，按 Delete / Backspace 清除。</p>
+          <button id="open-browser-shortcuts" class="link-btn" type="button">浏览器全局快捷键</button>
+        </div>
+      </section>
+
       <p id="status" aria-live="polite"></p>
     </main>
     <script type="module" src="options.js"></script>

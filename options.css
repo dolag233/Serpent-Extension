@@ -156,3 +156,81 @@ body.popup .bar { margin-bottom: 12px; }
 #status { min-height: 1.2em; margin: 10px 0 0; font-size: 12px; color: #5c5f69; }
 #status[data-kind="error"] { color: #b42318; }
 #status[data-kind="success"] { color: #167238; }
+
+.block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.block-head h2 { margin: 0; }
+.link-btn {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #5c5f69;
+  font-size: 11px;
+  cursor: pointer;
+}
+.link-btn:hover { background: rgb(0 0 0 / 5%); color: #1a1b1e; }
+.link-btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+
+.shortcut-list { display: flex; flex-direction: column; gap: 4px; }
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px;
+  border-radius: 6px;
+}
+.shortcut-row:hover { background: rgb(0 0 0 / 3.5%); }
+.shortcut-label { font-size: 12.5px; color: #1a1b1e; min-width: 0; }
+.shortcut-controls { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.shortcut-key {
+  min-width: 84px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid #d7d9de;
+  border-radius: 6px;
+  background: #fff;
+  color: #1a1b1e;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: center;
+}
+.shortcut-key:hover { border-color: #9ca3af; }
+.shortcut-key:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
+.shortcut-key.is-empty { color: #8b8f99; font-family: inherit; font-weight: 400; }
+.shortcut-key.is-recording {
+  border-color: #3b82f6;
+  background: color-mix(in srgb, #3b82f6 8%, #fff);
+  color: #1d4ed8;
+  font-family: inherit;
+}
+.shortcut-clear {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #8b8f99;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.shortcut-clear:hover { background: rgb(0 0 0 / 6%); color: #1a1b1e; }
+.shortcut-clear[hidden] { display: none; }
+.shortcut-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+.shortcut-footer .hint { margin: 0; }

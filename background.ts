@@ -17,13 +17,21 @@ import {
 import { saveMenuTitle } from './connection-ui';
 import { installHotlinkRules } from './hotlink-sites';
 import {
+  DEFAULT_SHORTCUT_BINDINGS,
   readExtensionSaveBehavior,
   readPreferOriginalMedia,
   readSaveTargetKind,
+  readShortcutBindings,
+  rememberBatchTarget,
   SAVE_TARGET_KIND_KEY,
+  SHORTCUT_BINDINGS_KEY,
+  shortcutBindingsFromStored,
   type SaveTargetKind,
+  type ShortcutBindings,
+  type ShortcutCommandId,
   type ExtensionSaveBehavior,
 } from './preferences';
+import { formatShortcutLabel, normalizeShortcutString } from './shortcuts';
 import {
   AUDIO_LINK_EXTENSIONS,
   deliverSaveOnline,
@@ -84,13 +92,17 @@ const AUDIO_LINK_TARGET_URL_PATTERNS = AUDIO_LINK_EXTENSIONS.flatMap((ext) => [
   `*://*/*${ext}`,
   `*://*/*${ext}?*`,
 ]);
-const PAGE_MENU_ITEMS = [
-  { id: 'serpent-page-batch', title: '批量收藏此页（Alt+1）' },
-  { id: 'serpent-page-visible', title: '截取可见区域（Alt+3）' },
-  { id: 'serpent-page-area', title: '截取区域（Alt+2）' },
-  { id: 'serpent-page-element', title: '截取元件' },
-  { id: 'serpent-page-full', title: '整页截图（Alt+4）' },
-] as const;
+const PAGE_MENU_ITEMS: ReadonlyArray<{
+  id: string;
+  command: ShortcutCommandId;
+  baseTitle: string;
+}> = [
+  { id: 'serpent-page-batch', command: 'batch-save', baseTitle: '批量收藏此页' },
+  { id: 'serpent-page-visible', command: 'capture-visible', baseTitle: '截取可见区域' },
+  { id: 'serpent-page-area', command: 'capture-area', baseTitle: '截取区域' },
+  { id: 'serpent-page-element', command: 'capture-element', baseTitle: '截取元件' },
+  { id: 'serpent-page-full', command: 'capture-page', baseTitle: '整页截图' },
+];
 const CONNECTION_ALARM = 'serpent-connection-check';
 const ICON_SIZES = [32, 48, 64, 128] as const;
 
@@ -299,11 +311,12 @@ async function createStaticMenus(): Promise<void> {
     title: 'Serpent',
     contexts: ['page', 'image', 'video'],
   });
+  const bindings = await readShortcutBindings().catch(() => ({ ...DEFAULT_SHORTCUT_BINDINGS }));
   for (const item of PAGE_MENU_ITEMS) {
     await createMenuItem({
       id: item.id,
       parentId: MENU_PAGE_ID,
-      title: item.title,
+      title: formatShortcutLabel(item.baseTitle, bindings[item.command]),
       contexts: ['page', 'image', 'video'],
     });
   }
@@ -1268,13 +1281,24 @@ async function savePngDataUrl(
     contentType: 'image/png',
     filename: filename.endsWith('.png') ? filename : `${filename}.png`,
   };
+  let effectiveFolderId = targetFolderId;
+  if (!targetCollectionId && typeof effectiveFolderId === 'string' && effectiveFolderId.length > 0) {
+    const foldersOutcome = await fetchSerpentFolders();
+    if (
+      foldersOutcome.kind === 'ok'
+      && !foldersOutcome.folders.some((folder) => folder.folderId === effectiveFolderId)
+    ) {
+      effectiveFolderId = null;
+      await rememberBatchTarget('folder', null).catch(() => {});
+    }
+  }
   const behavior = await readExtensionSaveBehavior();
   const outcome = await deliverSaveUpload({
     kind: 'image',
     sourcePageUrl,
     mediaUrl: sourcePageUrl,
-    ...(targetFolderId === null || typeof targetFolderId === 'string'
-      ? { targetFolderId }
+    ...(effectiveFolderId === null || typeof effectiveFolderId === 'string'
+      ? { targetFolderId: effectiveFolderId }
       : {}),
     ...(targetCollectionId ? { targetCollectionId } : {}),
   }, media, behavior);
@@ -1292,11 +1316,11 @@ async function savePngDataUrl(
         );
         await refreshFolderMenus().catch(() => {});
       }
-    } else if (targetFolderId === null || typeof targetFolderId === 'string') {
+    } else if (effectiveFolderId === null || typeof effectiveFolderId === 'string') {
       const foldersOutcome = await fetchSerpentFolders();
       if (foldersOutcome.kind === 'ok') {
         await rememberRecentFolder(
-          typeof targetFolderId === 'string' ? targetFolderId : null,
+          typeof effectiveFolderId === 'string' ? effectiveFolderId : null,
           foldersOutcome.folders,
         );
         await refreshFolderMenus().catch(() => {});
@@ -1767,9 +1791,25 @@ browser.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
+async function updatePageMenuShortcutTitles(bindings: ShortcutBindings): Promise<void> {
+  await Promise.all(
+    PAGE_MENU_ITEMS.map((item) =>
+      updateMenuItem(item.id, {
+        title: formatShortcutLabel(item.baseTitle, bindings[item.command]),
+      }).catch(() => {}),
+    ),
+  );
+}
+
 browser.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== 'sync' || !changes[SAVE_TARGET_KIND_KEY]) return;
-  void refreshFolderMenus();
+  if (areaName !== 'sync') return;
+  if (changes[SAVE_TARGET_KIND_KEY]) {
+    void refreshFolderMenus();
+  }
+  const shortcutChange = changes[SHORTCUT_BINDINGS_KEY];
+  if (shortcutChange) {
+    void updatePageMenuShortcutTitles(shortcutBindingsFromStored(shortcutChange.newValue));
+  }
 });
 
 // Promise-returning onMessage listener: webextension-polyfill resolves the
@@ -1956,6 +1996,20 @@ browser.runtime.onMessage.addListener(async (
 
 browser.commands.onCommand.addListener((command) => {
   void (async () => {
+    const cmdId = command as ShortcutCommandId;
+    if (cmdId in DEFAULT_SHORTCUT_BINDINGS) {
+      const bindings = await readShortcutBindings().catch(() => ({ ...DEFAULT_SHORTCUT_BINDINGS }));
+      const expected = bindings[cmdId];
+      const defaultKey = DEFAULT_SHORTCUT_BINDINGS[cmdId];
+      if (expected !== defaultKey) {
+        const registered = await browser.commands.getAll().catch(() => []);
+        const match = registered.find((entry) => entry.name === command);
+        const browserShortcut = normalizeShortcutString(match?.shortcut ?? '');
+        if (browserShortcut === defaultKey) {
+          return;
+        }
+      }
+    }
     const tabs = await browser.tabs.query({ active: true, currentWindow: true });
     const tabId = tabs[0]?.id;
     if (tabId == null) return;

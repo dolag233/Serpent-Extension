@@ -16,6 +16,7 @@ let pinterestVideoResolution;
 let detailResolution;
 let hotlinkSites;
 let segmentedPreviewFallback;
+let shortcuts;
 
 class FixtureImage {
   constructor(ownerDocument, attributes = {}) {
@@ -127,6 +128,7 @@ before(async () => {
     appType: 'custom',
   });
   migration = await server.ssrLoadModule('/media-resolution/preferences.ts');
+  shortcuts = await server.ssrLoadModule('/shortcuts.ts');
   pageBridgeData = await server.ssrLoadModule('/media-resolution/page-bridge-data.ts');
   dashParser = await server.ssrLoadModule('/segmented-dash.ts');
   hlsParser = await server.ssrLoadModule('/segmented-hls.ts');
@@ -2779,4 +2781,90 @@ test('audio context menu intents, sniffing, and browser audio saves work end-to-
   assert.equal(upload.headers['X-Serpent-Content-Type'], 'audio/mpeg');
   assert.equal(decodeURIComponent(upload.headers['X-Serpent-Filename']), 'audio.mp3');
   assert.equal(saveClient.alignFilenameWithContentType('track.bin', 'audio/flac'), 'track.flac');
+});
+
+test('customizable shortcuts normalize, capture, match, and detect conflicts', () => {
+  assert.equal(shortcuts.normalizeShortcutString(' alt + q '), 'Alt+Q');
+  assert.equal(shortcuts.normalizeShortcutString('Ctrl+Shift+s'), 'Ctrl+Shift+S');
+  assert.equal(shortcuts.normalizeShortcutString('F8'), 'F8');
+  assert.equal(shortcuts.normalizeShortcutString('a'), '');
+  assert.equal(shortcuts.normalizeShortcutString(''), '');
+
+  assert.equal(
+    shortcuts.shortcutFromKeyboardEvent({
+      key: 's',
+      code: 'KeyS',
+      ctrlKey: true,
+      altKey: false,
+      shiftKey: true,
+      metaKey: false,
+    }),
+    'Ctrl+Shift+S',
+  );
+  assert.equal(
+    shortcuts.shortcutFromKeyboardEvent({
+      key: 'a',
+      code: 'KeyA',
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    }),
+    null,
+  );
+  assert.equal(
+    shortcuts.shortcutFromKeyboardEvent({
+      key: 'Shift',
+      code: 'ShiftLeft',
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: true,
+      metaKey: false,
+    }),
+    null,
+  );
+
+  assert.equal(
+    shortcuts.matchesShortcutEvent('Alt+Q', {
+      key: 'q',
+      code: 'KeyQ',
+      ctrlKey: false,
+      altKey: true,
+      shiftKey: false,
+      metaKey: false,
+    }),
+    true,
+  );
+  assert.equal(
+    shortcuts.matchesShortcutEvent('Alt+Q', {
+      key: 'q',
+      code: 'KeyQ',
+      ctrlKey: true,
+      altKey: true,
+      shiftKey: false,
+      metaKey: false,
+    }),
+    false,
+  );
+
+  const stored = shortcuts.shortcutBindingsFromStored({
+    'batch-save': 'alt+q',
+    'capture-area': '',
+    'capture-element': 'F9',
+  });
+  assert.deepEqual(stored, {
+    'batch-save': 'Alt+Q',
+    'capture-area': '',
+    'capture-visible': 'Alt+3',
+    'capture-page': 'Alt+4',
+    'capture-element': 'F9',
+  });
+  assert.equal(
+    shortcuts.findConflictingShortcutCommand(stored, 'capture-area', 'Alt+Q'),
+    'batch-save',
+  );
+  assert.equal(
+    shortcuts.findConflictingShortcutCommand(stored, 'batch-save', 'Alt+Q'),
+    null,
+  );
 });
