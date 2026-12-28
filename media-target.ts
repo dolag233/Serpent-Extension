@@ -16,6 +16,28 @@ export type MediaTarget =
 const MEDIA_SEARCH_ANCESTOR_LEVELS = 8;
 const MEDIA_SEARCH_DESCENDANT_DEPTH = 6;
 
+const NON_MEDIA_DRAG_CONTROL_SELECTOR = [
+  'input:not([type="image"])',
+  'textarea',
+  'select',
+  '[role~="slider"]',
+  '[role~="progressbar"]',
+  '[role~="scrollbar"]',
+  '[contenteditable=""]',
+  '[contenteditable="true"]',
+  '[contenteditable="plaintext-only"]',
+].join(', ');
+
+const NON_MEDIA_BUTTON_CONTROL_SELECTOR = [
+  'button',
+  '[role~="button"]',
+  '[role~="switch"]',
+  '[role~="checkbox"]',
+  '[role~="radio"]',
+  '[role~="tab"]',
+  '[role~="menuitem"]',
+].join(', ');
+
 export function isHttpUrl(value: string | undefined | null): value is string {
   if (!value) return false;
   try {
@@ -308,6 +330,106 @@ export function resolveMediaTargetAtPoint(
     composedPath,
   );
   return resolveMediaTargetFromHitElements(hitElements, clientX, clientY);
+}
+
+function elementHasEmbeddedMediaAtPoint(
+  element: Element,
+  clientX: number,
+  clientY: number,
+): boolean {
+  if (mediaFromElement(element) || mediaFromBackgroundImage(element)) {
+    return true;
+  }
+  const image = findLargestElementContainingPoint(
+    element,
+    clientX,
+    clientY,
+    MEDIA_SEARCH_DESCENDANT_DEPTH,
+    isImageElement,
+  );
+  if (image && mediaFromElement(image)) return true;
+
+  const video = findLargestElementContainingPoint(
+    element,
+    clientX,
+    clientY,
+    MEDIA_SEARCH_DESCENDANT_DEPTH,
+    isVideoElement,
+  );
+  if (video && mediaFromElement(video)) return true;
+
+  const audio = findLargestElementContainingPoint(
+    element,
+    clientX,
+    clientY,
+    MEDIA_SEARCH_DESCENDANT_DEPTH,
+    isAudioElement,
+  );
+  if (audio && mediaFromElement(audio)) return true;
+
+  return false;
+}
+
+function isEditableElement(element: Element): boolean {
+  return (
+    element.matches(NON_MEDIA_DRAG_CONTROL_SELECTOR)
+    || (element instanceof HTMLElement && element.isContentEditable)
+  );
+}
+
+/**
+ * Resolve a drag-save media target from a `dragstart` event.
+ *
+ * Unlike `resolveMediaTargetAtPoint` (used for right-click), dragging interactive
+ * controls such as video player progress/volume sliders, buttons, form controls,
+ * text selections, or custom non-media `draggable="true"` widgets overlaid on a
+ * `<video>` or `<img>` must not penetrate through to the underlying media.
+ */
+export function resolveMediaTargetFromDragEvent(
+  documentRoot: Document,
+  event: DragEvent,
+): MediaTarget | null {
+  if (event.defaultPrevented) return null;
+
+  if (event.target instanceof Node && event.target.nodeType === Node.TEXT_NODE) {
+    return null;
+  }
+
+  const path = typeof event.composedPath === 'function'
+    ? event.composedPath()
+    : event.target
+      ? [event.target]
+      : [];
+  const pathElements = path.filter((node): node is Element => node instanceof Element);
+
+  if (pathElements.some(isEditableElement)) {
+    return null;
+  }
+
+  for (const element of pathElements) {
+    if (mediaFromElement(element)) {
+      break;
+    }
+    if (
+      element.matches(NON_MEDIA_BUTTON_CONTROL_SELECTOR)
+      && !elementHasEmbeddedMediaAtPoint(element, event.clientX, event.clientY)
+    ) {
+      return null;
+    }
+    if (
+      element.getAttribute('draggable') === 'true'
+      && !elementHasEmbeddedMediaAtPoint(element, event.clientX, event.clientY)
+    ) {
+      return null;
+    }
+  }
+
+  return resolveMediaTargetAtPoint(
+    documentRoot,
+    event.clientX,
+    event.clientY,
+    path,
+  );
 }
 
 export function findMediaElementAtPoint(

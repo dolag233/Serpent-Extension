@@ -1,16 +1,24 @@
 import browser from 'webextension-polyfill';
 
 import { openBatchPanel, setBatchProgress } from './batch-panel';
-import { resolveMediaTargetAtPoint } from './media-target';
+import {
+  resolveMediaTargetAtPoint,
+  resolveMediaTargetFromDragEvent,
+} from './media-target';
 import { startCapture, type CaptureMode } from './page-capture';
 import {
   DEFAULT_SHORTCUT_BINDINGS,
   DRAG_RADIAL_MENU_ENABLED_KEY,
+  DRAG_RADIAL_MENU_TRIGGER_KEY,
   dragRadialMenuEnabledFromStored,
+  dragRadialMenuTriggerFromStored,
+  matchesDragRadialTrigger,
   readDragRadialMenuEnabled,
+  readDragRadialMenuTrigger,
   readShortcutBindings,
   SHORTCUT_BINDINGS_KEY,
   shortcutBindingsFromStored,
+  type DragRadialMenuTrigger,
   type ShortcutBindings,
   type ShortcutCommandId,
 } from './preferences';
@@ -373,6 +381,11 @@ void readDragRadialMenuEnabled().then((enabled) => {
   radialMenuEnabled = enabled;
 });
 
+let dragRadialMenuTrigger: DragRadialMenuTrigger = 'always';
+void readDragRadialMenuTrigger().then((trigger) => {
+  dragRadialMenuTrigger = trigger;
+});
+
 let shortcutBindings: ShortcutBindings = { ...DEFAULT_SHORTCUT_BINDINGS };
 void readShortcutBindings().then((bindings) => {
   shortcutBindings = bindings;
@@ -424,6 +437,10 @@ browser.storage.onChanged.addListener((changes, areaName) => {
   if (change) {
     radialMenuEnabled = dragRadialMenuEnabledFromStored(change.newValue);
   }
+  const triggerChange = changes[DRAG_RADIAL_MENU_TRIGGER_KEY];
+  if (triggerChange) {
+    dragRadialMenuTrigger = dragRadialMenuTriggerFromStored(triggerChange.newValue);
+  }
   const shortcutChange = changes[SHORTCUT_BINDINGS_KEY];
   if (shortcutChange) {
     shortcutBindings = shortcutBindingsFromStored(shortcutChange.newValue);
@@ -431,16 +448,15 @@ browser.storage.onChanged.addListener((changes, areaName) => {
 });
 
 // 不 preventDefault——原生拖拽照常进行，轮盘只是顺路的保存菜单。
+// 在冒泡阶段监听以便尊重页面自身的 preventDefault（例如播放器进度条取消原生拖拽），
+// 避免浏览器未进入拖拽态导致菜单卡死直到按 Esc。
 document.addEventListener(
   'dragstart',
   (event) => {
     if (!radialMenuEnabled) return;
-    const media = resolveMediaTargetAtPoint(
-      document,
-      event.clientX,
-      event.clientY,
-      event.composedPath(),
-    );
+    if (event.defaultPrevented) return;
+    if (!matchesDragRadialTrigger(dragRadialMenuTrigger, event)) return;
+    const media = resolveMediaTargetFromDragEvent(document, event);
     if (!media) return;
     lastContextMedia = {
       kind: media.kind,
@@ -452,5 +468,5 @@ document.addEventListener(
     applyDragGhostThumbnail(event);
     void startRadialSaveMenu(event.clientX, event.clientY, media);
   },
-  true,
+  false,
 );

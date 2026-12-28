@@ -37,7 +37,11 @@ export const NOTIFICATIONS_ENABLED_KEY = 'serpentNotificationsEnabled';
 export const FOCUS_APP_AFTER_SAVE_KEY = 'serpentFocusAppAfterSave';
 export const REVEAL_IN_LIBRARY_AFTER_SAVE_KEY = 'serpentRevealInLibraryAfterSave';
 export const DRAG_RADIAL_MENU_ENABLED_KEY = 'serpentDragRadialMenuEnabled';
+export const DRAG_RADIAL_MENU_TRIGGER_KEY = 'serpentDragRadialMenuTrigger';
 export const SAVE_TARGET_KIND_KEY = 'serpentSaveTargetKind';
+
+/** 拖拽树状菜单触发方式：默认直接触发；可改为按住修饰键才触发或按住时跳过。 */
+export type DragRadialMenuTrigger = 'always' | 'require-alt' | 'require-shift' | 'skip-alt';
 
 /** 右键与拖拽菜单的保存目标。合集模式会把文件放进资源库根目录再加入合集。 */
 export type SaveTargetKind = 'folder' | 'collection';
@@ -60,6 +64,31 @@ export function revealInLibraryAfterSaveFromStored(value: unknown): boolean {
 /** Default on so the drag-save radial menu works out of the box. */
 export function dragRadialMenuEnabledFromStored(value: unknown): boolean {
   return value !== false;
+}
+
+/** Default keeps direct drag triggering unless the user opts into a modifier guard. */
+export function dragRadialMenuTriggerFromStored(value: unknown): DragRadialMenuTrigger {
+  if (value === 'require-alt' || value === 'require-shift' || value === 'skip-alt') {
+    return value;
+  }
+  return 'always';
+}
+
+export function matchesDragRadialTrigger(
+  trigger: DragRadialMenuTrigger,
+  modifiers: Pick<MouseEvent, 'altKey' | 'shiftKey'>,
+): boolean {
+  switch (trigger) {
+    case 'require-alt':
+      return modifiers.altKey;
+    case 'require-shift':
+      return modifiers.shiftKey;
+    case 'skip-alt':
+      return !modifiers.altKey;
+    case 'always':
+    default:
+      return true;
+  }
 }
 
 /** Default keeps the existing folder picker. */
@@ -117,6 +146,15 @@ export async function readDragRadialMenuEnabled(): Promise<boolean> {
 
 export async function writeDragRadialMenuEnabled(enabled: boolean): Promise<void> {
   await browser.storage.sync.set({ [DRAG_RADIAL_MENU_ENABLED_KEY]: enabled });
+}
+
+export async function readDragRadialMenuTrigger(): Promise<DragRadialMenuTrigger> {
+  const values = await browser.storage.sync.get(DRAG_RADIAL_MENU_TRIGGER_KEY);
+  return dragRadialMenuTriggerFromStored(values[DRAG_RADIAL_MENU_TRIGGER_KEY]);
+}
+
+export async function writeDragRadialMenuTrigger(trigger: DragRadialMenuTrigger): Promise<void> {
+  await browser.storage.sync.set({ [DRAG_RADIAL_MENU_TRIGGER_KEY]: trigger });
 }
 
 export async function readSaveTargetKind(): Promise<SaveTargetKind> {

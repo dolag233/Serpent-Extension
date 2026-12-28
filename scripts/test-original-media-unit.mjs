@@ -17,6 +17,7 @@ let detailResolution;
 let hotlinkSites;
 let segmentedPreviewFallback;
 let shortcuts;
+let preferences;
 
 class FixtureImage {
   constructor(ownerDocument, attributes = {}) {
@@ -129,6 +130,7 @@ before(async () => {
   });
   migration = await server.ssrLoadModule('/media-resolution/preferences.ts');
   shortcuts = await server.ssrLoadModule('/shortcuts.ts');
+  preferences = await server.ssrLoadModule('/preferences.ts');
   pageBridgeData = await server.ssrLoadModule('/media-resolution/page-bridge-data.ts');
   dashParser = await server.ssrLoadModule('/segmented-dash.ts');
   hlsParser = await server.ssrLoadModule('/segmented-hls.ts');
@@ -2867,4 +2869,25 @@ test('customizable shortcuts normalize, capture, match, and detect conflicts', (
     shortcuts.findConflictingShortcutCommand(stored, 'batch-save', 'Alt+Q'),
     null,
   );
+});
+
+test('drag radial menu trigger preference defaults to always and matches modifier modes', () => {
+  assert.equal(preferences.dragRadialMenuTriggerFromStored(undefined), 'always');
+  assert.equal(preferences.dragRadialMenuTriggerFromStored('invalid'), 'always');
+  assert.equal(preferences.dragRadialMenuTriggerFromStored('require-alt'), 'require-alt');
+  assert.equal(preferences.dragRadialMenuTriggerFromStored('require-shift'), 'require-shift');
+  assert.equal(preferences.dragRadialMenuTriggerFromStored('skip-alt'), 'skip-alt');
+
+  const none = { altKey: false, shiftKey: false };
+  const alt = { altKey: true, shiftKey: false };
+  const shift = { altKey: false, shiftKey: true };
+
+  assert.equal(preferences.matchesDragRadialTrigger('always', none), true);
+  assert.equal(preferences.matchesDragRadialTrigger('always', alt), true);
+  assert.equal(preferences.matchesDragRadialTrigger('require-alt', none), false);
+  assert.equal(preferences.matchesDragRadialTrigger('require-alt', alt), true);
+  assert.equal(preferences.matchesDragRadialTrigger('require-shift', none), false);
+  assert.equal(preferences.matchesDragRadialTrigger('require-shift', shift), true);
+  assert.equal(preferences.matchesDragRadialTrigger('skip-alt', none), true);
+  assert.equal(preferences.matchesDragRadialTrigger('skip-alt', alt), false);
 });

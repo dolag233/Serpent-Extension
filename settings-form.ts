@@ -3,7 +3,9 @@ import browser from 'webextension-polyfill';
 import {
   DEFAULT_SHORTCUT_BINDINGS,
   DRAG_RADIAL_MENU_ENABLED_KEY,
+  DRAG_RADIAL_MENU_TRIGGER_KEY,
   dragRadialMenuEnabledFromStored,
+  dragRadialMenuTriggerFromStored,
   FOCUS_APP_AFTER_SAVE_KEY,
   focusAppAfterSaveFromStored,
   NOTIFICATIONS_ENABLED_KEY,
@@ -18,6 +20,7 @@ import {
   SHORTCUT_BINDINGS_KEY,
   shortcutBindingsFromStored,
   writeDragRadialMenuEnabled,
+  writeDragRadialMenuTrigger,
   writeFocusAppAfterSave,
   writeNotificationsEnabled,
   writePreferOriginalMedia,
@@ -75,6 +78,9 @@ export function bindExtensionSettings(): void {
   const dragRadialMenuCheckbox = document.getElementById(
     'drag-radial-menu-enabled',
   ) as HTMLInputElement | null;
+  const dragRadialMenuTriggerSelect = document.getElementById(
+    'drag-radial-menu-trigger',
+  ) as HTMLSelectElement | null;
   const preferOriginalMediaCheckbox = document.getElementById(
     'prefer-original-media',
   ) as HTMLInputElement | null;
@@ -85,12 +91,24 @@ export function bindExtensionSettings(): void {
     'save-target-collection',
   ) as HTMLInputElement | null;
 
+  const syncDragTriggerDisabled = () => {
+    if (!dragRadialMenuTriggerSelect || !dragRadialMenuCheckbox) return;
+    dragRadialMenuTriggerSelect.disabled = !dragRadialMenuCheckbox.checked;
+  };
+
   bindSaveTarget(saveTargetFolderRadio, 'folder');
   bindSaveTarget(saveTargetCollectionRadio, 'collection');
   bindToggle(notificationsCheckbox, writeNotificationsEnabled);
   bindToggle(focusAppCheckbox, writeFocusAppAfterSave);
   bindToggle(revealInLibraryCheckbox, writeRevealInLibraryAfterSave);
   bindToggle(dragRadialMenuCheckbox, writeDragRadialMenuEnabled);
+  dragRadialMenuCheckbox?.addEventListener('change', syncDragTriggerDisabled);
+  dragRadialMenuTriggerSelect?.addEventListener('change', () => {
+    const trigger = dragRadialMenuTriggerFromStored(dragRadialMenuTriggerSelect.value);
+    void writeDragRadialMenuTrigger(trigger).then(() => {
+      setStatus('已保存');
+    });
+  });
   bindToggle(preferOriginalMediaCheckbox, writePreferOriginalMedia);
 
   let currentShortcuts: ShortcutBindings = { ...DEFAULT_SHORTCUT_BINDINGS };
@@ -227,6 +245,7 @@ export function bindExtensionSettings(): void {
     FOCUS_APP_AFTER_SAVE_KEY,
     REVEAL_IN_LIBRARY_AFTER_SAVE_KEY,
     DRAG_RADIAL_MENU_ENABLED_KEY,
+    DRAG_RADIAL_MENU_TRIGGER_KEY,
     PREFER_ORIGINAL_MEDIA_KEY,
     SAVE_TARGET_KIND_KEY,
     SHORTCUT_BINDINGS_KEY,
@@ -252,6 +271,12 @@ export function bindExtensionSettings(): void {
       dragRadialMenuCheckbox.checked = dragRadialMenuEnabledFromStored(
         values[DRAG_RADIAL_MENU_ENABLED_KEY],
       );
+    }
+    if (dragRadialMenuTriggerSelect) {
+      dragRadialMenuTriggerSelect.value = dragRadialMenuTriggerFromStored(
+        values[DRAG_RADIAL_MENU_TRIGGER_KEY],
+      );
+      syncDragTriggerDisabled();
     }
     if (preferOriginalMediaCheckbox) {
       preferOriginalMediaCheckbox.checked = preferOriginalMediaFromStored(

@@ -879,6 +879,10 @@ function onDragEnd(): void {
   closeMenu();
 }
 
+function onPointerSafetyClose(): void {
+  closeMenu();
+}
+
 function onKeyDown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && state) closeMenu();
 }
@@ -887,6 +891,10 @@ function attachDragListeners(): void {
   document.addEventListener('dragover', onDragOver, true);
   document.addEventListener('drop', onDrop, true);
   document.addEventListener('dragend', onDragEnd, true);
+  document.addEventListener('pointerup', onPointerSafetyClose, true);
+  document.addEventListener('mouseup', onPointerSafetyClose, true);
+  document.addEventListener('pointerdown', onPointerSafetyClose, true);
+  window.addEventListener('blur', onPointerSafetyClose);
   document.addEventListener('keydown', onKeyDown, true);
 }
 
@@ -894,6 +902,10 @@ function detachDragListeners(): void {
   document.removeEventListener('dragover', onDragOver, true);
   document.removeEventListener('drop', onDrop, true);
   document.removeEventListener('dragend', onDragEnd, true);
+  document.removeEventListener('pointerup', onPointerSafetyClose, true);
+  document.removeEventListener('mouseup', onPointerSafetyClose, true);
+  document.removeEventListener('pointerdown', onPointerSafetyClose, true);
+  window.removeEventListener('blur', onPointerSafetyClose);
   document.removeEventListener('keydown', onKeyDown, true);
 }
 
@@ -1017,6 +1029,9 @@ export async function startRadialSaveMenu(
     dragEndedEarly = true;
   };
   document.addEventListener('dragend', earlyEnd, { capture: true, once: true });
+  document.addEventListener('pointerup', earlyEnd, { capture: true, once: true });
+  document.addEventListener('mouseup', earlyEnd, { capture: true, once: true });
+  window.addEventListener('blur', earlyEnd, { once: true });
 
   try {
     let connected = false;
@@ -1089,5 +1104,8 @@ export async function startRadialSaveMenu(
     openMenu(clientX, clientY, media, context);
   } finally {
     document.removeEventListener('dragend', earlyEnd, { capture: true });
+    document.removeEventListener('pointerup', earlyEnd, { capture: true });
+    document.removeEventListener('mouseup', earlyEnd, { capture: true });
+    window.removeEventListener('blur', earlyEnd);
   }
 }

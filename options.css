@@ -142,6 +142,34 @@ h2 {
   outline: 2px solid #93c5fd;
   outline-offset: 2px;
 }
+.setting-select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 4px 30px;
+  color: #5c5f69;
+  font-size: 12px;
+}
+.setting-select {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid #d7d9de;
+  border-radius: 6px;
+  background: #fff;
+  color: #1a1b1e;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.setting-select:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+}
+.setting-select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 body.popup main {
   width: 320px;
   max-width: none;
